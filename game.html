@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Tether Rush</title>
+<meta name="claude:search" content="Tether Rush is a one-button neon arcade game. You orbit a glowing anchor, release to fling yourself along the tangent, and catch the next anchor while the screen scrolls, avoiding mines and collecting shards. Combos reward tight captures. Similar to orbit and slingshot swing games.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:dark;--bg:#07060f;--fg:#e9e7ff;--acc:#38f2c8;--hot:#ff4d7e}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;touch-action:none;user-select:none}
+#wrap{position:relative;width:100%;height:100%}
+canvas{display:block}
+#ov{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:rgba(7,6,15,.55);backdrop-filter:blur(3px)}
+#ov h1{font-size:clamp(34px,8vw,64px);margin:0;letter-spacing:.12em;color:var(--acc);text-shadow:0 0 24px var(--acc)}
+#ov p{max-width:440px;line-height:1.5;opacity:.85;margin:10px 0}
+#ov .big{font-size:48px;font-weight:800;color:#fff}
+#ov .btn{margin-top:14px;padding:12px 26px;border:2px solid var(--acc);border-radius:999px;color:var(--acc);letter-spacing:.15em;animation:p 1.2s infinite alternate}
+@keyframes p{to{box-shadow:0 0 22px var(--acc)}}
+.hide{display:none!important}
+#lb{margin-top:16px;min-width:240px;max-width:340px;width:100%;font-size:14px;text-align:left}
+#lb h2{font-size:13px;letter-spacing:.2em;color:var(--acc);margin:0 0 6px;text-align:center}
+#lb .r{display:flex;justify-content:space-between;gap:12px;padding:3px 8px;border-radius:6px}
+#lb .r.me{background:rgba(56,242,200,.18)}
+#lb .r span:nth-child(2){flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#nick{margin-top:10px;padding:8px 12px;border-radius:8px;border:1px solid rgba(233,231,255,.3);background:rgba(255,255,255,.08);color:var(--fg);text-align:center;font:inherit;width:200px}
+</style></head><body>
+<div id="wrap"><canvas id="c"></canvas>
+<div id="ov"></div></div>
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('c'),ctx=cv.getContext('2d'),ov=$('ov'),wrap=$('wrap');
+const VH=700;let VW=1000,sc=1,DPR=1;
+function resize(){DPR=Math.min(devicePixelRatio||1,2);const w=wrap.clientWidth,h=wrap.clientHeight;cv.width=w*DPR;cv.height=h*DPR;cv.style.width=w+'px';cv.style.height=h+'px';sc=h/VH;VW=w/sc}
+addEventListener('resize',resize);resize();
+const R=Math.random,TAU=Math.PI*2;
+const stars=Array.from({length:90},()=>({x:R()*2000,y:R()*VH,z:.05+R()*.25,r:R()*1.6+.3}));
+let st='menu',best=0,newBest=false,overT=0;
+try{best=+localStorage.getItem('tether_best')||0}catch(e){}
+let P,anchors,mines,shards,parts,texts,cam,speed,pts,combo,t=0,genX,lastA,shake=0,flightT=0,au;
+const CAP=85,V=390;
+
+function beep(f,d,ty,g){try{au=au||new (window.AudioContext||window.webkitAudioContext)();const o=au.createOscillator(),k=au.createGain();o.type=ty||'sine';o.frequency.value=f;k.gain.value=g||.06;k.gain.exponentialRampToValueAtTime(.0001,au.currentTime+d);o.connect(k);k.connect(au.destination);o.start();o.stop(au.currentTime+d)}catch(e){}}
+
+function reset(){
+  anchors=[];mines=[];shards=[];parts=[];texts=[];cam=0;speed=70;pts=0;combo=1;t=0;
+  genX=200;lastA={x:200,y:350};anchors.push(lastA);
+  P={a:Math.PI,r:58,dir:1,on:lastA,x:0,y:0,vx:0,vy:0,free:false,cool:0,last:null,trail:[]};
+  while(genX<VW+600)gen();
+}
+
+function gen(){
+  const d=Math.min(1,cam/7000),gap=170+R()*(90+d*110);
+  genX+=gap;const y=110+R()*(VH-220),a={x:genX,y};
+  if(R()<.75)for(let i=1;i<=3;i++)shards.push({x:lastA.x+(a.x-lastA.x)*i/4,y:lastA.y+(a.y-lastA.y)*i/4,dead:false});
+  if(R()<.3+d*.4)mines.push({x:genX-gap/2+(R()-.5)*50,b:80+R()*(VH-160),amp:30+R()*80,ph:R()*6,sp:1+R()*1.5,y:0});
+  anchors.push(a);lastA=a;
+}
+
+function burst(x,y,n,c){for(let i=0;i<n;i++){const a=R()*TAU,s=40+R()*220;parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,l:.6+R()*.5,c})}}
+function say(x,y,s,c){texts.push({x,y,s,c,l:1})}
+const score=()=>pts+Math.floor(cam/10);
+
+function start(){reset();st='play';ov.classList.add('hide')}
+
+function die(){
+  if(st!=='play')return;st='over';overT=t;shake=1;burst(P.x,P.y,50,'#ff4d7e');beep(110,.5,'sawtooth',.09);
+  const s=score();newBest=s>best;if(newBest){best=s;try{localStorage.setItem('tether_best',best)}catch(e){}}
+  submit(s);
+  setTimeout(()=>{ov.classList.remove('hide');ov.innerHTML=`<h1 style="color:#ff4d7e;text-shadow:0 0 24px #ff4d7e">CRASH</h1><div class="big">${s}</div><p>${newBest?'Naya best score! 🔥':'Best: '+best}</p><div class="btn">TAP / SPACE TO RETRY</div><div id="lb"></div>`;drawLB()},350);
+}
+
+function act(){
+  if(!au){try{au=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}
+  if(st==='menu'||(st==='over'&&t-overT>.7)){start();return}
+  if(st==='play'&&!P.free){
+    P.free=true;P.last=P.on;P.cool=.25;flightT=t;
+    P.vx=-Math.sin(P.a)*P.dir*V;P.vy=Math.cos(P.a)*P.dir*V;beep(520,.12,'triangle');
+  }
+}
+addEventListener('pointerdown',e=>{if(e.target.closest('input'))return;e.preventDefault();act()});
+addEventListener('keydown',e=>{if(e.target.closest&&e.target.closest('input'))return;if(e.code==='Space'||e.code==='Enter'){e.preventDefault();if(!e.repeat)act()}});
+
+function update(dt){
+  t+=dt;shake=Math.max(0,shake-dt*2.5);
+  const play=st==='play';
+  if(play){speed=Math.min(70+cam*.012,190);cam+=speed*dt}
+  if(!P.free){
+    P.a+=P.dir*(260/Math.max(P.r,30))*dt;
+    P.r+=(58-P.r)*Math.min(1,dt*6);
+    P.x=P.on.x+Math.cos(P.a)*P.r;P.y=P.on.y+Math.sin(P.a)*P.r;
+  }else{
+    P.x+=P.vx*dt;P.y+=P.vy*dt;P.cool-=dt;
+    for(const a of anchors){
+      if(a===P.last&&P.cool>0)continue;
+      const d=Math.hypot(P.x-a.x,P.y-a.y);
+      if(d<CAP&&play){
+        const cross=(P.x-a.x)*P.vy-(P.y-a.y)*P.vx;
+        P.on=a;P.a=Math.atan2(P.y-a.y,P.x-a.x);P.dir=cross>=0?1:-1;P.r=d;P.free=false;
+        if(d<48){combo=Math.min(combo+1,9);pts+=25*combo;say(a.x,a.y-40,'PERFECT x'+combo,'#ffe14d');beep(880+combo*60,.2,'sine',.08)}
+        else{pts+=10*combo;say(a.x,a.y-40,'+'+10*combo,'#38f2c8');beep(600,.12,'sine')}
+        burst(a.x,a.y,14,'#38f2c8');break;
+      }
+    }
+  }
+  P.trail.push([P.x,P.y]);if(P.trail.length>20)P.trail.shift();
+  if(play){
+    if(P.x<cam-25||P.y<-50||P.y>VH+50||P.x>cam+VW+150)die();
+    for(const m of mines){m.y=m.b+Math.sin(t*m.sp+m.ph)*m.amp;if(Math.hypot(P.x-m.x,P.y-m.y)<20)die()}
+    for(const s of shards){if(!s.dead&&Math.hypot(P.x-s.x,P.y-s.y)<24){s.dead=true;pts+=5*combo;beep(1200,.08,'square',.03);burst(s.x,s.y,6,'#ffe14d')}}
+    while(genX<cam+VW+500)gen();
+    anchors=anchors.filter(a=>a.x>cam-200||a===P.on);mines=mines.filter(m=>m.x>cam-200);shards=shards.filter(s=>s.x>cam-200&&!s.dead);
+  }else mines.forEach(m=>m.y=m.b+Math.sin(t*m.sp+m.ph)*m.amp);
+  parts.forEach(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.96;p.vy*=.96;p.l-=dt});parts=parts.filter(p=>p.l>0);
+  texts.forEach(x=>{x.y-=30*dt;x.l-=dt});texts=texts.filter(x=>x.l>0);
+}
+
+function draw(){
+  ctx.setTransform(DPR,0,0,DPR,0,0);ctx.fillStyle='#07060f';ctx.fillRect(0,0,cv.width,cv.height);
+  ctx.setTransform(DPR*sc,0,0,DPR*sc,0,0);
+  if(shake>0)ctx.translate((R()-.5)*20*shake,(R()-.5)*20*shake);
+  for(const s of stars){const x=(((s.x-cam*s.z*3)%VW)+VW)%VW;ctx.fillStyle=`rgba(190,200,255,${s.z*2.5})`;ctx.beginPath();ctx.arc(x,s.y,s.r,0,TAU);ctx.fill()}
+  ctx.save();ctx.translate(-cam,0);
+  for(const a of anchors){
+    const on=a===P.on;
+    ctx.setLineDash([6,8]);ctx.strokeStyle=on?'rgba(56,242,200,.5)':'rgba(150,140,255,.22)';ctx.lineWidth=2;
+    ctx.beginPath();ctx.arc(a.x,a.y,CAP,0,TAU);ctx.stroke();ctx.setLineDash([]);
+    ctx.strokeStyle='rgba(255,225,77,.25)';ctx.beginPath();ctx.arc(a.x,a.y,48,0,TAU);ctx.stroke();
+    const g=ctx.createRadialGradient(a.x,a.y,2,a.x,a.y,30);g.addColorStop(0,on?'#fff':'#b7a8ff');g.addColorStop(1,'rgba(120,100,255,0)');
+    ctx.fillStyle=g;ctx.beginPath();ctx.arc(a.x,a.y,30+Math.sin(t*3+a.x)*3,0,TAU);ctx.fill();
+  }
+  for(const s of shards){ctx.save();ctx.translate(s.x,s.y);ctx.rotate(t*2);ctx.fillStyle='#ffe14d';ctx.fillRect(-5,-5,10,10);ctx.restore()}
+  for(const m of mines){
+    ctx.save();ctx.translate(m.x,m.y);ctx.rotate(t*2);ctx.fillStyle='#ff4d7e';ctx.shadowColor='#ff4d7e';ctx.shadowBlur=14;
+    ctx.beginPath();for(let i=0;i<16;i++){const r=i%2?9:17,a=i/16*TAU;ctx.lineTo(Math.cos(a)*r,Math.sin(a)*r)}ctx.closePath();ctx.fill();ctx.restore();
+  }
+  if(!P.free){ctx.strokeStyle='rgba(56,242,200,.8)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(P.on.x,P.on.y);ctx.lineTo(P.x,P.y);ctx.stroke()}
+  ctx.lineWidth=5;ctx.lineCap='round';
+  for(let i=1;i<P.trail.length;i++){ctx.strokeStyle=`rgba(56,242,200,${i/P.trail.length*.6})`;ctx.beginPath();ctx.moveTo(...P.trail[i-1]);ctx.lineTo(...P.trail[i]);ctx.stroke()}
+  if(st!=='over'){ctx.fillStyle='#fff';ctx.shadowColor='#38f2c8';ctx.shadowBlur=20;ctx.beginPath();ctx.arc(P.x,P.y,9,0,TAU);ctx.fill();ctx.shadowBlur=0}
+  for(const p of parts){ctx.globalAlpha=Math.max(0,p.l);ctx.fillStyle=p.c;ctx.fillRect(p.x-2,p.y-2,4,4)}
+  ctx.globalAlpha=1;ctx.textAlign='center';ctx.font='bold 20px system-ui';
+  for(const x of texts){ctx.globalAlpha=Math.max(0,x.l);ctx.fillStyle=x.c;ctx.fillText(x.s,x.x,x.y)}
+  ctx.globalAlpha=1;ctx.restore();
+  const prox=Math.max(0,Math.min(1,1-(P.x-cam)/170));
+  if(prox>0&&st==='play'){const g=ctx.createLinearGradient(0,0,160,0);g.addColorStop(0,`rgba(255,77,126,${prox*.7})`);g.addColorStop(1,'rgba(255,77,126,0)');ctx.fillStyle=g;ctx.fillRect(0,0,160,VH)}
+  if(st==='play'){
+    ctx.textAlign='left';ctx.fillStyle='#e9e7ff';ctx.font='bold 34px system-ui';ctx.fillText(score(),20,50);
+    ctx.font='14px system-ui';ctx.fillStyle='rgba(233,231,255,.6)';ctx.fillText('BEST '+best,22,72);
+    ctx.textAlign='right';ctx.font='bold 26px system-ui';ctx.fillStyle=combo>1?'#ffe14d':'rgba(233,231,255,.4)';ctx.fillText('x'+combo+' COMBO',VW-20,48);
+  }
+}
+
+/* ---------- Online leaderboard (claude.ai artifact runtime; skipped elsewhere) ---------- */
+let db=null,myId=null,rows=[],myOnline=0,nick='';
+try{nick=localStorage.getItem('tether_nick')||''}catch(_){}
+ov.addEventListener('input',e=>{if(e.target.id==='nick'){nick=e.target.value.trim().slice(0,14);try{localStorage.setItem('tether_nick',nick)}catch(_){}}});
+function drawLB(){
+  const el=$('lb');if(!el)return;el.textContent='';if(!db)return;
+  const h=document.createElement('h2');h.textContent='GLOBAL TOP 10';el.appendChild(h);
+  if(!rows.length){const p=document.createElement('div');p.style.textAlign='center';p.style.opacity='.6';p.textContent='Abhi koi score nahi. Pehle aap bano!';el.appendChild(p)}
+  rows.forEach((r,i)=>{const d=document.createElement('div');d.className='r'+(r.id===myId?' me':'');
+    [i+1,r.name,r.score].forEach(v=>{const s=document.createElement('span');s.textContent=v;d.appendChild(s)});el.appendChild(d)});
+}
+function submit(s){
+  if(!db||!myId||s<=myOnline)return;myOnline=s;
+  db.doc('scores/'+myId).set({name:nick||'Player'+myId.slice(-3),score:s,ts:Date.now()}).catch(()=>{});
+}
+(async()=>{try{
+  const c=window.claude;if(!c)return;
+  const u=await c.use('user'),d=await c.use('db');if(!d||!u)return;
+  myId=await u.id();if(!myId)return;db=d;
+  d.collection('scores').orderBy('score','desc').limit(10).onSnapshot(q=>{rows=q.docs.map(x=>({...x.data(),id:x.id}));const m=rows.find(r=>r.id===myId);if(m)myOnline=Math.max(myOnline,+m.score||0);drawLB()},()=>{});
+  d.doc('scores/'+myId).get().then(s=>{if(s.exists)myOnline=Math.max(myOnline,+s.data().score||0)}).catch(()=>{});
+}catch(e){}})();
+
+/* ---------- Main loop ---------- */
+let last=performance.now();
+function loop(n){const dt=Math.min(.033,(n-last)/1000);last=n;update(dt);draw();requestAnimationFrame(loop)}
+reset();
+ov.innerHTML=`<h1>TETHER RUSH</h1><p>Anchor ke gird ghoomo, tap karke release karo, aur agla anchor pakdo. Screen ke left edge se door raho, laal mines se bacho, peele shards uthao. Anchor ke bilkul paas (peeli ring ke andar) pakdoge to combo badhega!</p><p style="opacity:.6">Tap / Space = release</p><div class="btn">TAP / SPACE TO START</div><input id="nick" maxlength="14" placeholder="Leaderboard ke liye naam" autocomplete="off"><div id="lb"></div>`;
+{const ni=$('nick');if(ni)ni.value=nick}drawLB();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
